@@ -1,4 +1,4 @@
-# Untitled
+# SweepProof
 
 ## GitHub configuration
 
