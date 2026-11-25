@@ -31,10 +31,6 @@ instance (p q : Trip) : Decidable (p.Beats q) := by
 instance (st : State) : Decidable (Finished st) := by
   unfold Finished; infer_instance
 
-/-- `p` beats `q` in every suit. -/
-def State.Beats (p q : State) : Prop :=
-  ∀ i, (p i).Beats (q i)
-
 instance (p q : State) : Decidable (p.Beats q) := by
   unfold State.Beats; infer_instance
 
@@ -109,62 +105,132 @@ set_option linter.hashCommand false
 -- 7♥ 7♥ 7♠ repeats a suit
 #guard !solve (tab [(0, 5), (0, 5), (2, 5)])
 
-/-! ## The facts to prove -/
+/-! ## The facts about the program
 
-/-- "Beats" is transitive (one suit). -/
-theorem Trip.Beats.trans {p q r : Trip} (h1 : p.Beats q) (h2 : q.Beats r) :
-    p.Beats r := by
-  sorry
+The facts about "beats" (`Trip.Beats.trans`, `suitStepForced_of_beats`,
+`Finished.of_beats`) are in `Dominance`. -/
 
-/-- **The key step** (one suit): if `p` beats `q` and `q` can step to `q'`, then `p`
-has a *forced* step, sending the same `x` cards to sets, to some `p'` that beats
-`q'`. This also does most of the work for `canFinish_of_beats` and
-`forced_iff_free`. -/
-theorem suitStepForced_of_beats {p q q' : Trip} {m x e : ℕ}
-    (hb : p.Beats q) (hs : SuitStep q m x e q') :
-    ∃ p', SuitStepForced p m x p' ∧ p'.Beats q' := by
-  sorry
+theorem mem_suitOptions {p q : Trip} {m x : ℕ} :
+    (x, q) ∈ suitOptions p m ↔ SuitStepForced p m x q := by
+  unfold suitOptions SuitStepForced SuitStep
+  obtain ⟨a, b, c⟩ := q
+  split_ifs with h
+  · simp only [List.mem_map, List.mem_range, Prod.mk.injEq, Trip.mk.injEq]
+    constructor
+    · rintro ⟨y, hy, rfl, h1, h2, h3⟩
+      omega
+    · rintro ⟨h1, h2, h3, h4, h5, h6⟩
+      exact ⟨x, by omega, rfl, by omega, by omega, by omega⟩
+  · simp only [List.not_mem_nil, false_iff]
+    omega
 
 /-- The program's options for one column are exactly the forced steps. -/
 theorem mem_colOptions {m : Suit → ℕ} {st st' : State} :
     st' ∈ colOptions m st ↔ ColStepForced m st st' := by
-  sorry
+  unfold colOptions ColStepForced
+  simp only [List.mem_flatMap, Prod.exists, mem_suitOptions]
+  constructor
+  · rintro ⟨x0, q0, h0, x1, q1, h1, x2, q2, h2, x3, q3, h3, h⟩
+    split_ifs at h with hx
+    · rw [List.mem_singleton] at h
+      subst h
+      refine ⟨![x0, x1, x2, x3], fun i => ?_, hx⟩
+      fin_cases i <;> assumption
+    · simp at h
+  · rintro ⟨x, hs, hx⟩
+    refine ⟨x 0, st' 0, hs 0, x 1, st' 1, hs 1, x 2, st' 2, hs 2, x 3, st' 3, hs 3, ?_⟩
+    have e1 : ![x 0, x 1, x 2, x 3] = x := by ext i; fin_cases i <;> rfl
+    have e2 : ![st' 0, st' 1, st' 2, st' 3] = st' := by funext i; fin_cases i <;> rfl
+    rw [e1, ite_eq_left hx, e2]
+    simp
+
+theorem foldl_keep_subset (l kept : List State) {st : State}
+    (h : st ∈ l.foldl keep kept) : st ∈ kept ∨ st ∈ l := by
+  induction l generalizing kept with
+  | nil => exact Or.inl h
+  | cons s l ih =>
+    rcases ih _ h with h | h
+    · unfold keep at h
+      split_ifs at h
+      · exact Or.inl h
+      · simp only [List.mem_append, List.mem_singleton] at h
+        rcases h with h | rfl
+        · exact Or.inl h
+        · exact Or.inr (by simp)
+    · exact Or.inr (by simp [h])
+
+theorem mem_keep {kept : List State} {k : State} (s : State) (h : k ∈ kept) :
+    k ∈ keep kept s := by
+  unfold keep; split_ifs <;> simp [h]
+
+theorem foldl_keep_mono (l kept : List State) {k : State} (h : k ∈ kept) :
+    k ∈ l.foldl keep kept := by
+  induction l generalizing kept with
+  | nil => exact h
+  | cons s l ih => exact ih _ (mem_keep s h)
+
+theorem foldl_keep_covers (l kept : List State) {st : State} (h : st ∈ l) :
+    ∃ k ∈ l.foldl keep kept, k.Beats st := by
+  induction l generalizing kept with
+  | nil => simp at h
+  | cons s l ih =>
+    rcases List.mem_cons.1 h with rfl | h
+    · have : ∃ k ∈ keep kept st, k.Beats st := by
+        unfold keep
+        split_ifs with hk
+        · exact hk
+        · exact ⟨st, by simp, fun i => Trip.Beats.refl _⟩
+      obtain ⟨k, hk, hb⟩ := this
+      exact ⟨k, foldl_keep_mono l _ hk, hb⟩
+    · exact ih _ h
 
 /-- Pruning never invents states. -/
 theorem frontier_subset {states : List State} {st : State}
     (h : st ∈ frontier states) : st ∈ states := by
-  sorry
+  rcases foldl_keep_subset _ _ h with h | h
+  · simp at h
+  · exact List.mem_mergeSort.1 h
 
 /-- Pruning only drops a state if it keeps one that beats it. -/
 theorem frontier_covers {states : List State} {st : State} (h : st ∈ states) :
-    ∃ k ∈ frontier states, k.Beats st := by
-  sorry
+    ∃ k ∈ frontier states, k.Beats st :=
+  foldl_keep_covers _ _ (List.mem_mergeSort.2 h)
 
 /-- **Sound**: every state the solver keeps is reachable by the plain sweep. -/
 theorem layer_sound {cols : Columns} {k : ℕ} {st : State}
     (h : st ∈ layer cols k) : Reach cols k st := by
-  sorry
+  induction k generalizing st with
+  | zero => rw [layer, List.mem_singleton] at h; subst h; exact .start
+  | succ k ih =>
+    obtain ⟨p, hp, hc⟩ := List.mem_flatMap.1 (frontier_subset h)
+    exact .step (ih hp) (ColStepForced.toFree (mem_colOptions.1 hc))
 
 /-- **Complete**: every state the plain sweep can reach is beaten by one the
 solver kept. -/
 theorem layer_complete {cols : Columns} {k : ℕ} {st : State}
     (h : Reach cols k st) : ∃ st' ∈ layer cols k, st'.Beats st := by
-  sorry
-
-/-- A state that beats a finished state is finished. -/
-theorem Finished.of_beats {p q : State} (hb : p.Beats q) (hq : Finished q) :
-    Finished p := by
-  sorry
+  induction h with
+  | start => exact ⟨_, by simp [layer], fun i => Trip.Beats.refl _⟩
+  | step _ hc ih =>
+    obtain ⟨p, hp, hb⟩ := ih
+    obtain ⟨p', h1, h2⟩ := colStepForced_of_beats hb hc
+    obtain ⟨k, hk, hkb⟩ := frontier_covers
+      (List.mem_flatMap.2 ⟨p, hp, mem_colOptions.2 h1⟩)
+    exact ⟨k, hk, fun i => Trip.Beats.trans (hkb i) (h2 i)⟩
 
 /-- `lowSplits` lists exactly the splits within the cap. -/
 theorem mem_lowSplits {t : Table} {low : Suit → ℕ} :
     low ∈ lowSplits t ↔ ∀ s, low s ≤ lowLimit t s := by
-  sorry
+  unfold lowSplits
+  simp only [List.mem_flatMap, List.mem_map, List.mem_range, Nat.lt_succ_iff]
+  constructor
+  · rintro ⟨l0, h0, l1, h1, l2, h2, l3, h3, rfl⟩ s
+    fin_cases s <;> assumption
+  · intro h
+    exact ⟨low 0, h 0, low 1, h 1, low 2, h 2, low 3, h 3, by
+      funext i; fin_cases i <;> rfl⟩
 
-/-! ## The combined theorems
-
-These are already proved *from* the facts above, so they count as proved only once
-every `sorry` they rely on is gone. -/
+/-! ## The combined theorems -/
 
 /-- **Forcing and pruning together lose nothing**: the optimized sweep agrees with
 the plain one, for any columns. -/
